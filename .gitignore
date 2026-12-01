@@ -3,5 +3,11 @@
 __pycache__/
 *.pyc
 build/
-results/
+# Saídas locais e temporárias; resultados compartilhados ficam em pastas por integrante.
+results/*
+!results/isabelle/
+!results/helio/
+!results/kaue/
+!results/ludson/
+.idea/.name
 .DS_Store
