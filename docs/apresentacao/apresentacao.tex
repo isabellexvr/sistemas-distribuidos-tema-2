@@ -1,0 +1,201 @@
+% Adaptado do template Beamer UFAL fornecido. Compilar no Overleaf com XeLaTeX.
+\documentclass[xcolor=dvipsnames,table,aspectratio=169]{beamer}
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usetheme{Madrid}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{background canvas}[vertical shading][bottom=white!10,top=white!10]
+\setbeamercolor{normal text}{fg=black}
+\title[AWS Lambda]{Arquitetura serverless com AWS Lambda: latência, cold start e limites operacionais}
+\author[Grupo 2]{Isabelle Xavier \and Hélio José \and Ludson de Almeida \and Kauê Patricius}
+\institute[]{Universidade Federal de Alagoas\\ Instituto de Computação\\[.5em] Professor: Leandro Sales}
+\date[Sistemas Distribuídos]{Sistemas Distribuídos -- Tema 2}
+\logo{\includegraphics[width=0.65cm]{logo_UFAL2.pdf}}
+
+\begin{document}
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Objetivo do experimento}
+\begin{block}{Pergunta central}
+Como a latência e os limites de invocação se manifestam em uma função AWS Lambda?
+\end{block}
+\vspace{.3em}
+\begin{columns}[T,onlytextwidth]
+\column{.32\textwidth}\begin{block}{Warm}Chamadas sucessivas e possível reuso de ambiente.\end{block}
+\column{.32\textwidth}\begin{block}{Cold}Chamadas isoladas e possível inicialização.\end{block}
+\column{.32\textwidth}\begin{block}{Throttle}Rajadas concorrentes e chamadas rejeitadas.\end{block}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Arquitetura e configuração}
+\begin{center}
+\begin{tikzpicture}[node distance=1.5cm, every node/.style={font=\small},
+  box/.style={draw,rounded corners,fill=blue!8,align=center,minimum width=2.6cm,minimum height=.85cm}, >=Stealth]
+\node[box] (pc) {Computador\\Python + boto3};
+\node[box,right=2.2cm of pc] (lambda) {AWS Lambda\\handler em Python};
+\node[box,below=1.15cm of lambda] (cloudwatch) {CloudWatch Logs};
+\draw[->,thick] ([yshift=3pt]pc.east)--node[above]{invocação} ([yshift=3pt]lambda.west);
+\draw[<-,thick] ([yshift=-3pt]pc.east)--node[below]{resposta} ([yshift=-3pt]lambda.west);
+\draw[->,thick] (lambda)--node[right]{REPORT} (cloudwatch);
+\end{tikzpicture}
+\end{center}
+\begin{itemize}
+\item Função leve, sem dependências externas; cada integrante usa sua conta.
+\item Python 3.12, região sa-east-1 e timeout de 10 s. Memória: Isabelle/Hélio 256 MB; Ludson 128 MB.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Metodologia: três séries}
+\begin{columns}[T,onlytextwidth]
+\column{.32\textwidth}
+\begin{block}{Warm}
+200 chamadas em sequência, uma de cada vez e sem pausa programada.
+\end{block}
+\column{.32\textwidth}
+\begin{block}{Cold}
+20 chamadas isoladas, com 10 minutos entre chamadas.
+\end{block}
+\column{.32\textwidth}
+\begin{block}{Throttle}
+Rajadas de 1 a 500 chamadas; registrar aceitas e rejeitadas.
+\end{block}
+\end{columns}
+\vspace{.5em}
+\begin{alertblock}{Cuidado na interpretação}
+Pausa longa não garante cold start; dados do CloudWatch ajudam a classificar as chamadas.
+\end{alertblock}
+\end{frame}
+
+\begin{frame}{Warm: 200 chamadas sequenciais}
+\begin{columns}[T,onlytextwidth]
+\column{.61\textwidth}
+\includegraphics[width=\linewidth]{warm.png}
+\column{.35\textwidth}
+\begin{block}{Conta da Isabelle}
+200 de 200 chamadas bem-sucedidas.
+\end{block}
+\begin{itemize}
+\item Mediana: \textbf{99,2 ms}
+\item p95: \textbf{104,4 ms}
+\item p99: \textbf{110,7 ms}
+\end{itemize}
+\end{columns}
+\vfill{\scriptsize Latência medida pelo cliente; uma execução de 200 chamadas.}
+\end{frame}
+
+\begin{frame}{Série cold: chamadas com pausas}
+\begin{columns}[T,onlytextwidth]
+\column{.59\textwidth}
+\includegraphics[width=\linewidth]{cold_kaue.png}
+\column{.37\textwidth}
+\begin{block}{Conta do Kauê}
+20 chamadas; \textbf{19} com inicialização registrada.
+\end{block}
+\begin{itemize}
+\item Latência mediana das 19: \textbf{283,0 ms}.
+\item Inicialização mediana: \textbf{70,0 ms}.
+\item Uma chamada sem inicialização registrada.
+\end{itemize}
+\end{columns}
+\vfill{\scriptsize Série principal, após testes prévios; classificação com base no REPORT.}
+\end{frame}
+
+\begin{frame}{Throttle: aceitas e rejeitadas por rajada}
+\begin{columns}[T,onlytextwidth]
+\column{.63\textwidth}
+\includegraphics[width=\linewidth]{throttle.png}
+\column{.33\textwidth}
+\begin{block}{Conta do Hélio}
+Limite de concorrência da conta: \textbf{10}.
+\end{block}
+\begin{itemize}
+\item Até 10: todas aceitas.
+\item Rajada 12: 1 throttle.
+\item Rajada 15: todas aceitas.
+\end{itemize}
+\end{columns}
+\vfill{\scriptsize Uma execução; 946 chamadas medidas, após aquecimento.}
+\end{frame}
+
+\begin{frame}{Por que o corte não é exato?}
+\begin{columns}[T,onlytextwidth]
+\column{.49\textwidth}
+\begin{block}{Concorrência}
+A função dura cerca de 1,5 ms. Chamadas um pouco espaçadas podem liberar capacidade antes das próximas chegarem.
+\end{block}
+\begin{block}{Taxa}
+Em rajadas grandes, o número de chamadas por segundo também pode atingir um limite.
+\end{block}
+\column{.46\textwidth}
+\begin{exampleblock}{Rajada de 500}
+\textbf{120} aceitas\\
+\textbf{380} rejeitadas\\[.4em]
+Das rejeitadas: 345 por taxa e 35 por concorrência.
+\end{exampleblock}
+\vspace{.4em}
+\textbf{O ponto de throttle depende} da conta, dos limites e da sobreposição real das chamadas.
+\end{columns}
+\end{frame}
+
+\begin{frame}{Resultados do Ludson: warm e throttle}
+\begin{columns}[T,onlytextwidth]
+\column{.59\textwidth}
+\includegraphics[width=\linewidth]{throttle_ludson.png}
+\column{.37\textwidth}
+\begin{block}{Lambda: 128 MB}
+Warm: 200 chamadas, mediana \textbf{99,2 ms}; a primeira registrou inicialização.
+\end{block}
+\begin{exampleblock}{Rajada de 500}
+\textbf{207} aceitas e \textbf{293} rejeitadas; 282 por taxa e 11 por concorrência.
+\end{exampleblock}
+\end{columns}
+\vfill{\scriptsize Conta do Ludson: 891 chamadas medidas no throttle; limite da conta: 10.}
+\end{frame}
+
+\begin{frame}{CloudWatch: o que medimos?}
+\small
+\begin{tabular}{p{.28\textwidth}p{.62\textwidth}}
+\toprule
+\textbf{Métrica} & \textbf{Significado} \\
+\midrule
+Latência do cliente & Tempo medido ao invocar a função e receber a resposta. \\
+Duração interna & Tempo de execução da função registrado pela AWS. \\
+Init Duration & Tempo de inicialização, quando informado no relatório. \\
+Memória usada & Máximo de memória usado no ambiente, registrado no relatório. \\
+\bottomrule
+\end{tabular}
+\vspace{.7em}
+\begin{block}{Exemplo: 202 chamadas warm de Isabelle}
+Mediana da duração interna: \textbf{1,4 ms}; mediana da memória usada: \textbf{33 MB}. Inclui um teste de 2 chamadas e a série de 200.
+\end{block}
+\end{frame}
+
+\begin{frame}{Limitações e próximos passos}
+\begin{itemize}
+\item Os resultados são de \textbf{contas e execuções diferentes}; não são uma comparação controlada direta.
+\item Inicialização registrada identifica evidência de cold; sua ausência no REPORT não garante que não ocorreu uma inicialização antecipada.
+\item A série cold de Kauê inclui testes prévios; a análise principal usa apenas as últimas 20 chamadas.
+\item Ludson usou 128 MB; Isabelle e Hélio, 256 MB. As condições não são idênticas.
+\item Na série throttle, limites da conta e dispersão das chamadas influenciam o resultado.
+\item O tempo do cliente inclui mais etapas que a duração da função; a diferença não é somente rede.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Conclusão e referência}
+\begin{block}{Aprendizados}
+Construímos experimentos para observar reuso, possíveis inicializações e rejeições sob carga. As medições devem ser interpretadas junto às condições de cada conta e execução.
+\end{block}
+\vspace{.6em}
+\textbf{Relação com o artigo:} o trabalho de Brooker et al. discute carregamento sob demanda e cache de imagens de contêiner no AWS Lambda. Nosso experimento observa latências e limites, mas não mede diretamente esse mecanismo interno.
+\vfill
+{\scriptsize BROOKER, M.; DANILOV, M.; GREENWOOD, C.; PIWONKA, P. \textit{On-demand Container Loading in AWS Lambda}. USENIX ATC, 2023. \\
+\url{https://www.usenix.org/conference/atc23/presentation/brooker}}
+\end{frame}
+\end{document}
